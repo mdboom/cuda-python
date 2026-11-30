@@ -689,8 +689,7 @@ def test_node_type_preserved_by_pred_succ(node_spec):
         assert matched[0] is node
 
 
-# For node_spec values empty and host_callback_cfunc:
-# This test is not currently run in any CI job
+# This test is not currently run in any CI job for cases: empty, host_callback_cfunc
 def test_node_attrs(node_spec):
     """Type-specific attributes have expected values after construction."""
     spec, g, node, expected_attrs = node_spec
@@ -704,8 +703,7 @@ def test_node_attrs(node_spec):
             assert actual == expected, f"{spec.name}.{attr}: expected {expected}, got {actual}"
 
 
-# For node_spec values empty and host_callback_cfunc:
-# This test is not currently run in any CI job
+# This test is not currently run in any CI job for cases: empty, host_callback_cfunc
 def test_node_attrs_preserved_by_nodes(node_spec):
     """Type-specific attributes survive round-trip through graph_definition.nodes()."""
     spec, g, node, expected_attrs = node_spec

@@ -174,8 +174,7 @@ def ptx_code_object():
     return ptx_object_code
 
 
-# For the options31 parameter case:
-# This test is not currently run in any CI job
+# This test is not currently run in any CI job for cases: options31
 @pytest.mark.parametrize(
     "options",
     [

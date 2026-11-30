@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Reports tests that are skipped in every CI configuration, compared with the
+# "This test is not currently run in any CI job" markers in the source tree
+# (see toolshed/find_skipped_tests.py). The full report goes to the job
+# summary; the marker comparison is kept in one comment on the tracking issue,
+# which is edited only when the comparison changes.
+name: "CI: Never-run tests report"
+
+on:
+  workflow_run:
+    workflows:
+      - "CI: Nightly optional-deps"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  report:
+    name: Report never-run tests
+    # Only scheduled nightlies: a manually dispatched nightly may test a PR.
+    if: >-
+      github.repository == 'NVIDIA/cuda-python' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read  # download the job logs of the CI runs
+      contents: read
+      issues: write  # keep the report comment up to date
+    env:
+      # The issue whose comment holds the report.
+      REPORT_ISSUE: "2077"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find never-run tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 toolshed/find_skipped_tests.py --repo "${GITHUB_REPOSITORY}" \
+            --compare-markers --marker-report marker-report.md > full-report.md
+          cat full-report.md >> "${GITHUB_STEP_SUMMARY}"
+          if grep -q '^\*\*Results may be incomplete' marker-report.md; then
+            echo "::warning title=Never-run tests report::Results may be incomplete; see the job summary."
+          fi
+
+      - name: Update the report comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require("fs");
+            const crypto = require("crypto");
+
+            const issueNumber = Number(process.env.REPORT_ISSUE);
+            const marker = "<!-- cuda-python-never-run-tests-report -->";
+            let report = fs.readFileSync("marker-report.md", "utf8");
+            const digest = crypto.createHash("sha256").update(report).digest("hex");
+            const digestMarker = `<!-- cuda-python-never-run-tests-digest:${digest} -->`;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issueNumber,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              (comment) =>
+                comment.user?.login === "github-actions[bot]" &&
+                typeof comment.body === "string" &&
+                comment.body.includes(marker),
+            );
+            if (existing?.body.includes(digestMarker)) {
+              core.info(`Report unchanged; ${existing.html_url} stays as it is.`);
+              return;
+            }
+
+            // GitHub limits a comment to 65536 characters.
+            const limit = 60000;
+            if (report.length > limit) {
+              report = report.slice(0, limit) + "\n\n_Truncated; see the job summary of the run linked above._\n";
+            }
+            const runUrl =
+              `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              marker,
+              digestMarker,
+              "## Never-run tests report",
+              "",
+              `Last changed by [this run](${runUrl}) of \`toolshed/find_skipped_tests.py\`. It compares the ` +
+                "latest `main` push CI run and scheduled nightly with the \"This test is not currently run in " +
+                "any CI job\" markers on `main`, and is edited only when the result changes.",
+              "",
+              report,
+            ].join("\n");
+
+            if (existing) {
+              await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body});
+              core.info(`Updated ${existing.html_url}`);
+            } else {
+              const {data: created} = await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issueNumber,
+                body,
+              });
+              core.info(`Created ${created.html_url}`);
+            }
